@@ -1,127 +1,112 @@
 ---
-name: code-flow-diagram
-description: How to draw a start-to-end call flow diagram of code, with the file and line of every function, so the user can follow what happens from the entry point to the return. Use whenever the user asks for a diagram or "the flow" of a file, feature or request path, asks "where does this go" or "how does this file/feature work", says they don't understand a file or flow, or before refactoring code they say is hard to follow, even if they never say the word "diagram". Not for questions about a single line or a general concept. Governs how to TRACE and DRAW the flow (entry point, call order, branches, exits, file:line), not how to change the code.
+name: code-change-flow
+description: How to present code when the user writes it themselves and Claude only shows it. Use whenever the user says "show me the code", "I'll write it", "I'll type them", "don't touch the code", or otherwise asks to see code instead of having files edited. Governs the ORDER and PACING of shown code — split a process into its features, list them with their purpose first, then for each feature show its main code followed by the supporting code (config, classes, types) it needs — not the code style itself (readable-code-structure covers that).
 ---
 
-# Code Flow Diagram (v0.2)
+# Code Change Flow (v0.3)
 
-The user understands code by following one request from where it enters to
-where it returns. A file's top-to-bottom order rarely matches that, so give
-them a map in call order, where every box names the function and the exact
-place it lives.
+The user types the code themselves. They understand code the way they read a
+codebase: first what the process does, step by step, then the config and
+classes each step relies on. Show code in that order, so every piece arrives
+with its reason already known.
 
-## 1. Trace from the real entry point, not the open file
+## 1. Split the process into features, not files
 
-Start where the work actually begins (an HTTP route, a CLI command, a worker
-message, a test) and follow the calls until the value is returned. The file
-the user is looking at is usually in the middle of the chain.
+A process (an import, a pricing run, a report, a request handler) is made of
+a few features: the things it must now do. Split by those, in the order they
+happen in the process. A feature may touch several files; that's fine.
 
-- Find callers with grep before drawing anything. Don't guess the entry point.
-- Include process or thread hops (route → worker → service) as their own
-  steps, and say in a few words what the hop is for.
-- Go at most 2 levels below the function the user asked about. Deeper calls
-  get one node with a name; offer to expand them if the user wants more.
-- Stop at the boundary of what the user asked about. Name library calls
-  (`geocode()` from the maps SDK), don't trace into them.
-
-## 2. Every node: function name + file:line
-
-Write each step as `Class.method()` or `function()` followed by
-`path/to/file.ts:LINE`. The first time a file appears, give its path from the
-repo root; after that, the file name alone or a bare `:LINE` within the same
-file is fine.
-
-- Every node gets a location, including calls chained on one line.
-- Get every line number from the code (grep -n or Read), never from memory.
-- When a step is inline code with no function, give its line range
-  (`shipping-quoter.ts:58–71`) and a short label for what it does. That is
-  often a sign the step deserves its own function; say so in the reply, not
-  the diagram.
-
-## 3. Draw the flow in plain text first
-
-Use a monospace block with box-drawing characters. Main path goes straight
-down with `↓`; alternatives branch with `├─` / `└─`; inner calls are indented
-under their parent.
+Example: a book import that must now record each book's format.
 
 ```text
-POST /api/shipping/quote          app/api/shipping/quote/route.ts:22
-  ↓
-QuoteWorker.handle()              lib/workers/quote-worker.ts:15
-  ↓
-ShippingQuoter.quote()            lib/shipping/shipping-quoter.ts:40
-  │
-  ├─ ATTEMPT 1: cached quote (same route asked recently)
-  │    QuoteCache.find            lib/shipping/quote-cache.ts:18
-  │    isFresh                    quote-cache.ts:33
-  │    RETURN cached if younger than 15 min
-  │
-  ├─ ATTEMPT 2: carrier API (only if the parcel is under 30 kg)
-  │    CarrierClient.rates        lib/shipping/carrier-client.ts:31
-  │    pickCheapest               shipping-quoter.ts:74
-  │    validateQuote              shipping-quoter.ts:88
-  │    RETURN carrier if a rate came back within 2 s
-  │
-  └─ ATTEMPT 3: rate table estimate
-       ZoneTable.lookup           lib/shipping/zone-table.ts:12
-       weightBand                 zone-table.ts:27
-       estimateFromTable          shipping-quoter.ts:101
-       RETURN estimate, else cached (even stale), else null
-  ↓
-Quote | null → back to route.ts
+1. Tag each book record with its format
+2. Collect the formats next to the shelf codes
+3. Save the formats into catalogue.parquet
 ```
 
-- Align the file:line column so it can be scanned.
-- Name each branch by what it is (`ATTEMPT 1: cached quote`), in UPPERCASE,
-  with a short reason in parentheses.
-- Write every exit as `RETURN <what> if <condition>`, with the real threshold
-  values from the code. Exits are what the user most needs to see.
-- Show the final value and where it goes back to.
+## 2. Open with the feature list and its purpose
 
-## 4. Keep inner pipelines out of the main flow
-
-A function that is itself a multi-step pipeline (preprocessing, decoding,
-loading) gets one node in the main flow and its own short numbered list
-below it:
+Before any code, say what the change needs, as a numbered list, each item
+with one line on why:
 
 ```text
-Inside CarrierClient.rates (carrier-client.ts:31), once per carrier:
-  buildRequest   :44   parcel size + addresses → carrier's request format
-  send           :58   HTTP call with a 2 s timeout
-  parseRates     :67   carrier response → list of Rate
+To include ebooks in the import we must:
+
+1. Tag each book record with its format — so later steps can tell print from ebook.
+2. Collect the formats next to the shelf codes — one entry per record, in the same order.
+3. Save the formats into catalogue.parquet — so loans_report.py can read them without re-importing.
 ```
 
-Include one-time setup (init, loading config) as a separate small section,
-not in the request flow.
+## 3. For each feature: main code, then its supporting code
 
-## 5. Then explain why it is hard to follow
+Use the numbers from the list as headings, and keep them the same.
 
-After the diagram, list in 2–4 points where the code's layout differs from
-the flow (functions out of call order, unnamed stages, two jobs in one file).
-This turns the diagram into a refactor plan when the user wants one.
+1. **Main code**: the part of the process (the loop, the function body,
+   `__main__`) that does this feature. This shows the structure and which new
+   names it uses.
+2. **Supporting code**: the config, classes, dataclasses, types and helpers
+   that this main code just used, labelled with the feature number
+   (`1a`, `1b`, ...). Each is introduced by one line saying what it's for and
+   which line of the main code uses it.
 
-## 6. Offer the page version when pages are available
+```text
+## 1. Tag each book record with its format
 
-The text diagram goes in the reply. If the session can publish pages, offer
-in one line a page version with the same boxes, colour per branch and
-collapsible inner pipelines, to keep open next to the code. Build it only
-when the user says yes. If it can't, skip the offer.
+Main code (import_books.py, the for-record-in-records loop)
+  ...code...
+  What it does: ...
 
-## 7. Keep it honest and current
+1a. BookFormat (settings.py): the two format values; used by record.format above.
+  ...code...
 
-- Separate what you read in the code from what you inferred
-  (e.g. what a rate table holds). Say which is which.
-- Line numbers go stale after any edit. After a refactor, say which parts of
-  an earlier diagram are still valid (usually the flow) and which are stale
-  (usually the file:line), and offer to update it.
+1b. ShelfSource (settings.py): one source's shelf code and format; replaces the plain string in shelf_sources.
+  ...code...
+
+## 2. Collect the formats next to the shelf codes
+
+Main code ...
+2a. ...
+```
+
+Rules:
+
+- Never show a config field, class or type before the main code that uses it.
+- Show a supporting piece under the first feature that needs it; later
+  features refer back to it ("uses BookFormat from 1a") instead of repeating it.
+- Explain the purpose of every piece, main and supporting, in a sentence or
+  two after or before its code, never as comments inside the code.
+
+## 4. One process per reply
+
+If the change spans several processes (for example the import, then the
+pricing run, then the report), show one process per reply, in the order the
+data flows through them. End with one line naming the next process, and wait
+for the user to ask for it.
+
+Exception: if the user asks for everything at once, show every process in
+one reply, still in order and still in this shape.
+
+## 5. Write against the user's current files
+
+The user may have changed earlier snippets while typing them.
+
+- Before each reply, read the files it touches. Names, paths, signatures and
+  imports come from those files, not from snippets shown earlier.
+- If a feature changes a function's signature, show every call site that
+  must change, under the same feature.
+- Show new imports under the feature that needs them.
+- If the project already has a library that does the job (check
+  `pyproject.toml` / `package.json`), use it; don't introduce a new one
+  without saying why.
 
 ## Checklist
 
-- [ ] Starts at the real entry point found by grep, ends at the returned value.
-- [ ] Every node, including chained calls, has a function name and a file:line taken from the code.
-- [ ] Each file's first mention uses its path from the repo root.
-- [ ] Goes no deeper than 2 levels below the asked-about function unless the user asks.
-- [ ] Branches are named; every exit is `RETURN <what> if <condition>` with real values.
-- [ ] Inner pipelines and setup are separate sections, not mixed into the main flow.
-- [ ] Inferred facts are marked as inferred.
-- [ ] A page version is offered only when pages are available, and never built unasked.
+- [ ] The reply covers one process (unless the user asked for all).
+- [ ] It opens with a numbered feature list, one purpose line each.
+- [ ] Each feature: main code first, then its supporting code labelled
+      `Na`, `Nb`, ...
+- [ ] No config, class or type appears before the main code that uses it.
+- [ ] Every piece has its purpose explained, outside the code.
+- [ ] Code matches the user's current files; changed signatures come with
+      their call sites.
+- [ ] The reply ends by naming the next process.
